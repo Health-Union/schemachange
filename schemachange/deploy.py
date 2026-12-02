@@ -64,7 +64,16 @@ def deploy(config: DeployConfig, session: SnowflakeSession):
             a_script_name=script.name,
             script_version=getattr(script, "version", "N/A"),
         )
-        # Always process with jinja engine
+        # Skip already-applied versioned scripts before rendering, so old scripts are never re-rendered
+        if script.type == "V" and versioned_scripts.get(script.name) is not None:
+            script_log.debug(
+                "Script has already been applied",
+                max_published_version=max_published_version,
+            )
+            scripts_skipped += 1
+            continue
+
+        # Process with jinja engine
         jinja_processor = JinjaTemplateProcessor(project_root=config.root_folder, modules_folder=config.modules_folder)
         content = jinja_processor.render(
             jinja_processor.relpath(script.file_path),
@@ -75,20 +84,7 @@ def deploy(config: DeployConfig, session: SnowflakeSession):
 
         # Apply a versioned-change script based on whether it has been applied and version ordering rules
         if script.type == "V":
-            script_metadata = versioned_scripts.get(script.name)
-
-            # First check: Has this script already been applied?
-            if script_metadata is not None:
-                script_log.debug(
-                    "Script has already been applied",
-                    max_published_version=max_published_version,
-                )
-                if script_metadata["checksum"] != checksum_current:
-                    script_log.info("Script checksum has drifted since application")
-                scripts_skipped += 1
-                continue
-
-            # Second check: Version ordering (only if out_of_order is disabled)
+            # Version ordering check (only if out_of_order is disabled)
             if not config.out_of_order:
                 if max_published_version is not None and get_alphanum_key(script.version) <= max_published_version:
                     if config.raise_exception_on_ignored_versioned_script:
